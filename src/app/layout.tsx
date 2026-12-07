@@ -11,8 +11,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Voicey - Your Voice Workshop",
-  description: "Create natural, lifelike text-to-speech recordings in seconds.",
+  title: "Voicey - Neural AI Voice Studio",
+  description: "Synthesize lifelike voices, clone custom vocals, and translate speech in real time.",
 };
 
 export default function RootLayout({
@@ -24,11 +24,9 @@ export default function RootLayout({
     <ClerkProvider>
       <html lang="en" suppressHydrationWarning>
         <body
-          className={`${inter.variable} font-sans bg-background text-foreground antialiased bg-gradient-to-tr from-violet-50/50 via-white to-fuchsia-50/50 dark:from-violet-950/20 dark:via-zinc-950 dark:to-fuchsia-950/20 min-h-screen`}
+          className={`${inter.variable} font-sans bg-background text-foreground antialiased min-h-screen selection:bg-violet-500/30 selection:text-violet-200`}
         >
-          <Providers>
-            {children}
-          </Providers>
+          <Providers>{children}</Providers>
           <Toaster position="bottom-right" />
         </body>
       </html>

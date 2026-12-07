@@ -54,5 +54,12 @@ next-env.d.ts
 
 # generated assets
 /public/demo-generations/
+/public/demo-voices/
+/public/generations/
+
+# python
+__pycache__/
+*.pyc
+.venv/
 
 

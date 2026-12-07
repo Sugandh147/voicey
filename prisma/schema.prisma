@@ -1,5 +1,4 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Prisma schema defining Voicey's PostgreSQL tables and relationships.
 
 generator client {
   provider = "prisma-client-js"
@@ -10,52 +9,55 @@ datasource db {
   provider = "postgresql"
 }
 
+// Application user synced with Clerk authentication and subscription plan state.
 model User {
-  id         String   @id @default(cuid())
-  clerkId    String   @unique
-  email      String   @unique
-  plan       String   @default("FREE")
-  usageCount Int      @default(0)
-  createdAt  DateTime @default(now())
-  voices     Voice[]
-  generations Generation[]
+  id           String        @id @default(cuid())
+  clerkId      String        @unique
+  email        String        @unique
+  plan         String        @default("FREE") // "FREE" (10 generations) or "PRO" (unlimited)
+  usageCount   Int           @default(0)
+  createdAt    DateTime      @default(now())
+  voices       Voice[]
+  generations  Generation[]
   translations Translation[]
 }
 
+// Preloaded system voices (isSystem = true) and user-cloned custom voices.
 model Voice {
-  id          String   @id @default(cuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String       @id @default(cuid())
+  userId      String?
+  user        User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
   name        String
-  description String?
-  previewUrl  String?
-  r2Key       String
-  language    String   @default("en")
-  isDefault   Boolean  @default(false)
-  createdAt   DateTime @default(now())
+  r2Key       String?      // Storage key for custom voice audio sample (null for system voices)
+  isSystem    Boolean      @default(false)
+  createdAt   DateTime     @default(now())
   generations Generation[]
 }
 
+// Record of each generated Text-to-Speech audio output.
 model Generation {
   id         String   @id @default(cuid())
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text       String
   voiceId    String
   voice      Voice    @relation(fields: [voiceId], references: [id], onDelete: Cascade)
-  text       String
-  audioUrl   String
+  r2Key      String   // Storage path or local key used by /api/audio/[...key]
   duration   Float?
+  targetLang String?
+  tone       String?
+  emotion    String?
   createdAt  DateTime @default(now())
 }
 
+// Saved history of speech/text translations.
 model Translation {
-  id             String   @id @default(cuid())
-  userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sourceLanguage String
-  targetLanguage String
-  originalText   String
-  translatedText String
-  audioUrl       String?
-  createdAt      DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceText String
+  sourceLang String
+  targetText String
+  targetLang String
+  createdAt  DateTime @default(now())
 }

@@ -1,20 +1,25 @@
+/**
+ * Dashboard Command Center:
+ * Displays user welcome banner, plan usage progress, AI engine telemetry, and recent audio generations.
+ */
 "use client";
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useUser } from "@clerk/nextjs";
 import { trpc } from "@/lib/trpc";
-import { 
-  Zap, 
-  Mic, 
-  AudioLines, 
-  History, 
+import {
+  Zap,
+  Mic,
+  AudioLines,
+  History,
   ArrowRight,
   TrendingUp,
   Cpu,
   Volume2,
   Play,
-  Pause
+  Pause,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -29,25 +34,14 @@ export default function DashboardPage() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Fetch plan and usage
   const { data: planData, isLoading: planLoading } = trpc.billing.getUserPlan.useQuery();
-  // Fetch history limit to 3 recent items
-  const { data: generations, isLoading: genLoading, refetch: refetchGenerations } = trpc.tts.getGenerations.useQuery();
-
-  // Migrate old local mock data if necessary
-  const migrateMutation = trpc.tts.migrateMockData.useMutation({
-    onSuccess: (data) => {
-      if (data.migratedCount > 0) {
-        toast.success(`Restored ${data.migratedCount} previous generations to your account!`);
-        refetchGenerations();
-      }
-    }
-  });
+  const { data: generations, isLoading: genLoading } = trpc.tts.getGenerations.useQuery();
 
   useEffect(() => {
-    // Attempt to migrate any leftover local voices to the new real account just once on load
-    migrateMutation.mutate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    };
   }, []);
 
   const checkoutMutation = trpc.billing.createCheckoutSession.useMutation({
@@ -60,10 +54,6 @@ export default function DashboardPage() {
       toast.error(error.message || "Failed to initiate upgrade process");
     },
   });
-
-  const handleUpgrade = () => {
-    setUpgradeModalOpen(true);
-  };
 
   const handleRealCheckout = () => {
     const successUrl = window.location.origin;
@@ -81,6 +71,10 @@ export default function DashboardPage() {
     }
     const audio = new Audio(`/api/audio/${r2Key}`);
     audio.onended = () => setPlayingId(null);
+    audio.onerror = () => {
+      toast.error("Could not play audio");
+      setPlayingId(null);
+    };
     audio.play().catch(() => {
       toast.error("Could not play audio");
       setPlayingId(null);
@@ -90,219 +84,253 @@ export default function DashboardPage() {
   };
 
   const usageCount = planData?.usageCount || 0;
-  const usageLimit = planData?.plan === "PRO" ? Infinity : 10;
-  const usagePercentage = usageLimit === Infinity ? 0 : Math.min((usageCount / usageLimit) * 100, 100);
+  const usageLimit = planData?.plan === "PRO" ? null : 10;
+  const usagePercentage = usageLimit === null ? 0 : Math.min((usageCount / usageLimit) * 100, 100);
 
   return (
     <>
-    <ProUpgradeModal
-      open={upgradeModalOpen}
-      onClose={() => setUpgradeModalOpen(false)}
-      onRealCheckout={handleRealCheckout}
-      isCheckoutPending={checkoutMutation.isPending}
-    />
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-505">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white/95 dark:bg-zinc-900/95 border border-zinc-200/85 dark:border-zinc-800 p-6 md:p-8 rounded-2xl shadow-sm hover:shadow-md transition-shadow duration-300 relative overflow-hidden">
-        {/* Subtle decorative glow */}
-        <div className="absolute -right-20 -top-20 h-40 w-40 rounded-full bg-violet-200/40 dark:bg-violet-900/20 blur-3xl animate-pulse" />
-        <div className="absolute -left-20 -bottom-20 h-40 w-40 rounded-full bg-fuchsia-200/30 dark:bg-fuchsia-900/15 blur-3xl" />
-        
-        <div className="space-y-2 relative z-10">
-          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-zinc-850 dark:text-zinc-100">
-            Hello, <span className="bg-gradient-to-r from-violet-600 to-fuchsia-600 bg-clip-text text-transparent">{user?.firstName || "Creator"}</span> 👋
-          </h1>
-          <p className="text-zinc-500 dark:text-zinc-400 text-sm max-w-lg font-medium leading-relaxed">
-            Welcome to your self-hosted AI voice workstation. Synthesize realistic voice synthesis and manage custom voice clones.
-          </p>
-        </div>
-        <div className="flex gap-3 relative z-10 shrink-0">
-          <Link href="/text-to-speech">
-            <Button className="bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold gap-1.5 h-10 px-4 active:scale-98 transition-all duration-300 shadow-md shadow-violet-500/10 hover:shadow-lg hover:shadow-violet-500/20">
-              <AudioLines className="h-4.5 w-4.5 animate-float" />
-              Generate Speech
-            </Button>
-          </Link>
-          <Link href="/voices">
-            <Button variant="outline" className="border-zinc-250 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-650 dark:text-zinc-300 hover:text-zinc-850 dark:hover:text-zinc-100 font-semibold gap-1.5 h-10 px-4 active:scale-98 transition-all duration-300">
-              <Mic className="h-4.5 w-4.5 text-zinc-500 dark:text-zinc-450" />
-              Clone Voice
-            </Button>
-          </Link>
-        </div>
-      </div>
+      <ProUpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        onRealCheckout={handleRealCheckout}
+        isCheckoutPending={checkoutMutation.isPending}
+        polarEnabled={planData?.polarEnabled}
+      />
+      <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+        {/* Hero Command Banner */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 bg-white/95 dark:bg-[#08080f]/95 backdrop-blur-xl border border-zinc-200 dark:border-white/[0.08] p-6 md:p-8 rounded-3xl shadow-sm dark:shadow-[0_0_50px_-15px_rgba(139,92,246,0.28)] transition-all duration-300 relative overflow-hidden">
+          <div className="absolute top-0 inset-x-0 h-[1px] bg-gradient-to-r from-transparent via-violet-500/70 to-transparent" />
+          <div className="absolute -right-20 -top-20 h-56 w-56 rounded-full bg-violet-600/15 blur-3xl animate-aurora pointer-events-none" />
+          <div className="absolute -left-20 -bottom-20 h-48 w-48 rounded-full bg-cyan-500/10 blur-3xl pointer-events-none" />
 
-      {/* Main Stats Grid */}
-      <div className="grid md:grid-cols-3 gap-6">
-        {/* Usage Card */}
-        <Card className="col-span-1 md:col-span-2 bg-white/90 dark:bg-zinc-900/90 border-zinc-200/85 dark:border-zinc-800 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-350">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-xs font-bold text-zinc-500 dark:text-zinc-400 tracking-wider uppercase flex items-center gap-2">
-              <TrendingUp className="h-4.5 w-4.5 text-violet-500 animate-float" />
-              Usage Progress
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {planLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-4 w-1/3 bg-zinc-200 dark:bg-zinc-800" />
-                <Skeleton className="h-6 w-full bg-zinc-200 dark:bg-zinc-800" />
-              </div>
-            ) : (
-              <>
-                <div className="flex justify-between items-end">
-                  <div>
-                    <span className="text-3xl font-black text-zinc-850 dark:text-zinc-100">{usageCount}</span>
-                    <span className="text-zinc-450 dark:text-zinc-550 font-bold ml-1">
-                      / {usageLimit === Infinity ? "Unlimited" : `${usageLimit} generations`}
-                    </span>
-                  </div>
-                  <span className="text-xs text-violet-650 dark:text-violet-350 bg-violet-50 dark:bg-violet-950/45 px-2.5 py-0.5 rounded-full font-extrabold border border-violet-100 dark:border-violet-900">
-                    {planData?.plan} Plan
-                  </span>
-                </div>
-                {usageLimit !== Infinity && (
-                  <div className="space-y-2.5">
-                    <Progress value={usagePercentage} className="h-2.5 bg-zinc-100 dark:bg-zinc-800 [&>div]:bg-gradient-to-r [&>div]:from-violet-600 [&>div]:to-fuchsia-500" />
-                    <div className="flex justify-between text-[10px] text-zinc-450 dark:text-zinc-500 font-bold">
-                      <span>{Math.round(usagePercentage)}% used</span>
-                      <span>{usageLimit - usageCount} remaining</span>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </CardContent>
-          {planData?.plan === "FREE" && (
-            <CardFooter className="border-t border-zinc-150 dark:border-zinc-800 pt-4 mt-2">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full">
-                <span className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">Upgrade to Pro for unlimited generation usage limit.</span>
-                <Button 
-                  onClick={handleUpgrade}
-                  disabled={checkoutMutation.isPending}
-                  size="sm" 
-                  className="bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-xs gap-1.5 h-8.5 px-3 active:scale-98 transition-all shadow-xs shadow-violet-500/10"
-                >
-                  {checkoutMutation.isPending ? (
-                    <Skeleton className="h-3 w-16 bg-violet-400/50" />
-                  ) : (
-                    <>
-                      <Zap className="h-3 w-3 fill-current animate-pulse" />
-                      Upgrade Now
-                    </>
-                  )}
-                </Button>
-              </div>
-            </CardFooter>
-          )}
-        </Card>
-
-        {/* Quick Insights */}
-        <Card className="bg-white/90 dark:bg-zinc-900/90 border-zinc-200/85 dark:border-zinc-805 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-350 flex flex-col justify-between">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-xs font-bold text-zinc-500 dark:text-zinc-400 tracking-wider uppercase flex items-center gap-2">
-              <Cpu className="h-4.5 w-4.5 text-fuchsia-500" />
-              AI Inference Node
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-zinc-550 dark:text-zinc-400 space-y-3.5 leading-relaxed font-medium">
-            <p>
-              Your voices are processed instantly in the cloud, delivering natural audio in seconds. 
-            </p>
-            <div className="flex items-center gap-2.5 bg-zinc-50 dark:bg-zinc-800/40 p-2.5 border border-zinc-150 dark:border-zinc-800 rounded-lg animate-pulse-glow">
-              <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <div>
-                <p className="font-bold text-zinc-850 dark:text-zinc-200">Chatterbox TTS</p>
-                <p className="text-[10px] text-zinc-450 dark:text-zinc-500 font-bold">Latency: ~200ms</p>
-              </div>
+          <div className="space-y-3 relative z-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-500/10 border border-violet-500/25 text-[10px] font-extrabold tracking-widest uppercase text-violet-600 dark:text-violet-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Neural Workstation Online
             </div>
-          </CardContent>
-          <CardFooter className="border-t border-zinc-150 dark:border-zinc-800 pt-4">
-            <a 
-              href="https://github.com/resemble-ai/chatterbox" 
-              target="_blank" 
-              rel="noopener noreferrer" 
-              className="text-xs text-violet-600 dark:text-violet-400 hover:text-violet-500 font-bold inline-flex items-center gap-1 transition-all"
-            >
-              Open Chatterbox GitHub
-              <ArrowRight className="h-3.5 w-3.5" />
-            </a>
-          </CardFooter>
-        </Card>
-      </div>
-
-      {/* Recent Activity */}
-      <div className="space-y-4">
-        <div className="flex justify-between items-center">
-          <h2 className="text-lg font-bold tracking-tight text-zinc-850 dark:text-zinc-100 flex items-center gap-2">
-            <History className="h-4.5 w-4.5 text-zinc-500 dark:text-zinc-400 animate-float" />
-            Recent Generations
-          </h2>
-          {generations && generations.length > 0 && (
-            <Link href="/text-to-speech" className="text-xs text-violet-650 dark:text-violet-400 hover:text-violet-500 dark:hover:text-violet-300 font-extrabold inline-flex items-center gap-0.5 transition-colors duration-200">
-              View History
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          )}
-        </div>
-
-        {genLoading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-16 w-full bg-zinc-200/60 dark:bg-zinc-800/60 animate-pulse" />
-            <Skeleton className="h-16 w-full bg-zinc-200/60 dark:bg-zinc-800/60 animate-pulse" />
+            <h1 className="text-2xl md:text-4xl font-black tracking-tight text-zinc-900 dark:text-white">
+              Welcome back,{" "}
+              <span className="bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400 bg-clip-text text-transparent">
+                {user?.firstName || "Creator"}
+              </span>
+            </h1>
+            <p className="text-zinc-500 dark:text-zinc-400 text-sm max-w-xl font-medium leading-relaxed">
+              Synthesize studio-grade neural voices, clone custom vocals, and translate speech across 38 languages in real time.
+            </p>
           </div>
-        ) : generations && generations.length > 0 ? (
-          <div className="grid gap-3 w-full min-w-0">
-            {generations.slice(0, 3).map((gen) => (
-              <div 
-                key={gen.id}
-                className="flex justify-between items-center w-full min-w-0 p-4 bg-white/95 dark:bg-zinc-900/95 border border-zinc-200/85 dark:border-zinc-800 hover:border-violet-250 dark:hover:border-violet-850 hover:shadow-xs rounded-xl shadow-xs transition-all duration-300 hover:translate-x-0.5"
-              >
-                <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                  <div className="h-9 w-9 rounded-lg bg-zinc-50 dark:bg-zinc-950 flex items-center justify-center text-zinc-500 dark:text-zinc-400 flex-shrink-0 border border-zinc-150 dark:border-zinc-800">
-                    <Volume2 className="h-4.5 w-4.5 text-zinc-500 dark:text-zinc-400 animate-float" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold truncate text-zinc-850 dark:text-zinc-200 pr-4">&ldquo;{gen.text}&rdquo;</p>
-                    <p className="text-[10px] text-zinc-550 dark:text-zinc-450 font-bold">
-                      Voice: <strong className="text-zinc-700 dark:text-zinc-300 font-bold">{gen.voice?.name || "Deleted"}</strong> • {new Date(gen.createdAt).toLocaleDateString()}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {gen.duration && (
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-0.5 rounded-full border border-zinc-200/60 dark:border-zinc-800/60 font-bold flex-shrink-0 shadow-2xs">
-                      {gen.duration}s
-                    </span>
-                  )}
-                  <Button
-                    onClick={() => playAudio(gen.id, gen.r2Key)}
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-zinc-500 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/30 transition-all rounded-full"
-                  >
-                    {playingId === gen.id ? (
-                      <Pause className="h-4 w-4 fill-current" />
-                    ) : (
-                      <Play className="h-4 w-4 fill-current ml-0.5" />
-                    )}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center p-8 bg-white/40 dark:bg-zinc-900/40 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl text-center shadow-2xs">
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-4 font-medium">No speech generations yet. Write some text to get started.</p>
+          <div className="flex flex-wrap gap-3 relative z-10 shrink-0">
             <Link href="/text-to-speech">
-              <Button size="sm" className="bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-750 dark:hover:bg-zinc-600 text-zinc-200 dark:text-zinc-100 hover:text-white font-semibold border border-zinc-700 dark:border-zinc-600 h-9 active:scale-95 transition-all">
-                Generate First Audio
+              <Button className="relative overflow-hidden bg-gradient-to-r from-violet-600 via-fuchsia-600 to-indigo-600 hover:from-violet-500 hover:to-cyan-500 text-white font-bold gap-2 h-11 px-5 rounded-xl active:scale-[0.98] transition-all duration-300 shadow-[0_0_25px_-4px_rgba(139,92,246,0.6)]">
+                <AudioLines className="h-4 w-4 animate-float" />
+                Generate Speech
+              </Button>
+            </Link>
+            <Link href="/voices">
+              <Button
+                variant="outline"
+                className="border-zinc-200 dark:border-white/15 bg-white dark:bg-white/[0.03] hover:bg-zinc-50 dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200 font-bold gap-2 h-11 px-5 rounded-xl active:scale-[0.98] transition-all duration-300"
+              >
+                <Mic className="h-4 w-4 text-violet-400" />
+                Clone Voice
               </Button>
             </Link>
           </div>
-        )}
+        </div>
+
+        {/* Telemetry & Usage Grid */}
+        <div className="grid md:grid-cols-3 gap-6">
+          <Card className="col-span-1 md:col-span-2 bg-white/95 dark:bg-[#08080f]/90 backdrop-blur-xl border-zinc-200 dark:border-white/[0.08] shadow-sm dark:hover:border-violet-500/30 hover:-translate-y-0.5 transition-all duration-300 rounded-2xl relative overflow-hidden">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-xs font-bold text-zinc-500 dark:text-zinc-400 tracking-widest uppercase flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-violet-400" />
+                Synthesis Quota Telemetry
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {planLoading ? (
+                <div className="space-y-3">
+                  <Skeleton className="h-4 w-1/3 bg-zinc-200 dark:bg-white/10" />
+                  <Skeleton className="h-6 w-full bg-zinc-200 dark:bg-white/10" />
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between items-end">
+                    <div>
+                      <span className="text-4xl font-black text-zinc-900 dark:text-white tabular-nums">
+                        {usageCount}
+                      </span>
+                      <span className="text-zinc-500 dark:text-zinc-400 font-bold ml-1.5 text-sm">
+                        / {usageLimit === null ? "Unlimited generations" : `${usageLimit} generations`}
+                      </span>
+                    </div>
+                    <span className="text-xs text-violet-600 dark:text-violet-300 bg-violet-500/10 px-3 py-1 rounded-full font-extrabold border border-violet-500/25 tracking-wide">
+                      {planData?.plan || "FREE"} TIER
+                    </span>
+                  </div>
+                  {usageLimit !== null && (
+                    <div className="space-y-2.5">
+                      <Progress
+                        value={usagePercentage}
+                        className="h-2.5 bg-zinc-100 dark:bg-white/[0.06] [&>div]:bg-gradient-to-r [&>div]:from-violet-500 [&>div]:via-fuchsia-500 [&>div]:to-cyan-400"
+                      />
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-500 font-bold">
+                        <span>{Math.round(usagePercentage)}% ALLOCATED</span>
+                        <span>{Math.max(0, usageLimit - usageCount)} REMAINING</span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </CardContent>
+            {planData?.plan === "FREE" && (
+              <CardFooter className="border-t border-zinc-100 dark:border-white/[0.06] pt-4 mt-2">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full">
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
+                    Unlock unlimited generations and 5,000-character synthesis.
+                  </span>
+                  <Button
+                    onClick={() => setUpgradeModalOpen(true)}
+                    disabled={checkoutMutation.isPending}
+                    size="sm"
+                    className="bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-cyan-500 text-white font-bold text-xs gap-1.5 h-8.5 px-3.5 rounded-lg active:scale-[0.98] transition-all shadow-[0_0_15px_-3px_rgba(139,92,246,0.5)]"
+                  >
+                    <Zap className="h-3 w-3 fill-current" />
+                    Upgrade Now
+                  </Button>
+                </div>
+              </CardFooter>
+            )}
+          </Card>
+
+          <Card className="bg-white/95 dark:bg-[#08080f]/90 backdrop-blur-xl border-zinc-200 dark:border-white/[0.08] shadow-sm dark:hover:border-cyan-500/30 hover:-translate-y-0.5 transition-all duration-300 rounded-2xl flex flex-col justify-between">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-xs font-bold text-zinc-500 dark:text-zinc-400 tracking-widest uppercase flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-cyan-400" />
+                AI Inference Core
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-zinc-500 dark:text-zinc-400 space-y-3.5 leading-relaxed font-medium">
+              <p>Hybrid Neural TTS + Modal A10G Zero-Shot Voice Cloning pipeline active.</p>
+              <div className="flex items-center justify-between gap-2.5 bg-zinc-50 dark:bg-white/[0.03] p-3 border border-zinc-200 dark:border-white/[0.08] rounded-xl animate-pulse-glow">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]" />
+                  <div>
+                    <p className="font-bold text-zinc-800 dark:text-white">Neural + Chatterbox</p>
+                    <p className="text-[10px] text-zinc-500 font-mono">20 Voices • 38 Languages</p>
+                  </div>
+                </div>
+                <div className="flex items-end gap-0.5 h-4">
+                  <span className="w-0.5 bg-violet-400 rounded-full h-full origin-bottom animate-wave-1" />
+                  <span className="w-0.5 bg-fuchsia-400 rounded-full h-full origin-bottom animate-wave-2" />
+                  <span className="w-0.5 bg-cyan-400 rounded-full h-full origin-bottom animate-wave-3" />
+                </div>
+              </div>
+            </CardContent>
+            <CardFooter className="border-t border-zinc-100 dark:border-white/[0.06] pt-4">
+              <a
+                href="https://github.com/resemble-ai/chatterbox"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-violet-600 dark:text-cyan-400 hover:text-violet-400 font-bold inline-flex items-center gap-1 transition-all"
+              >
+                Explore Chatterbox Architecture
+                <ArrowRight className="h-3.5 w-3.5" />
+              </a>
+            </CardFooter>
+          </Card>
+        </div>
+
+        {/* Recent Generations Deck */}
+        <div className="space-y-4">
+          <div className="flex justify-between items-center">
+            <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white flex items-center gap-2">
+              <History className="h-4 w-4 text-violet-400" />
+              Recent Synthesis Logs
+            </h2>
+            {generations && generations.length > 0 && (
+              <Link
+                href="/text-to-speech"
+                className="text-xs text-violet-600 dark:text-violet-400 hover:text-cyan-400 font-extrabold inline-flex items-center gap-1 transition-colors"
+              >
+                Open Full Studio
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            )}
+          </div>
+
+          {genLoading ? (
+            <div className="space-y-3">
+              <Skeleton className="h-16 w-full bg-zinc-200/60 dark:bg-white/[0.04] rounded-xl animate-pulse" />
+              <Skeleton className="h-16 w-full bg-zinc-200/60 dark:bg-white/[0.04] rounded-xl animate-pulse" />
+            </div>
+          ) : generations && generations.length > 0 ? (
+            <div className="grid gap-3 w-full min-w-0">
+              {generations.slice(0, 3).map((gen) => (
+                <div
+                  key={gen.id}
+                  className="flex justify-between items-center w-full min-w-0 p-4 bg-white/95 dark:bg-[#08080f]/90 backdrop-blur-md border border-zinc-200 dark:border-white/[0.08] hover:border-violet-400 dark:hover:border-violet-500/40 dark:hover:shadow-[0_0_25px_-10px_rgba(139,92,246,0.45)] rounded-2xl transition-all duration-300 hover:translate-x-0.5"
+                >
+                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                    <div className="h-10 w-10 rounded-xl bg-zinc-50 dark:bg-white/[0.04] flex items-center justify-center text-violet-500 flex-shrink-0 border border-zinc-200 dark:border-white/10">
+                      <Volume2 className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold truncate text-zinc-800 dark:text-zinc-100 pr-4">
+                        &ldquo;{gen.text}&rdquo;
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-semibold mt-0.5">
+                        Voice:{" "}
+                        <strong className="text-zinc-700 dark:text-violet-300 font-bold">
+                          {gen.voice?.name || "Deleted"}
+                        </strong>{" "}
+                        • {new Date(gen.createdAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    {gen.duration && (
+                      <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-300 bg-zinc-50 dark:bg-white/[0.04] px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-white/10 font-bold flex-shrink-0">
+                        {gen.duration}s
+                      </span>
+                    )}
+                    <Button
+                      onClick={() => playAudio(gen.id, gen.r2Key)}
+                      variant="ghost"
+                      size="icon"
+                      className={`h-9 w-9 rounded-full transition-all ${
+                        playingId === gen.id
+                          ? "bg-violet-600 text-white shadow-[0_0_15px_rgba(139,92,246,0.6)]"
+                          : "text-zinc-500 dark:text-zinc-300 hover:text-white hover:bg-violet-600"
+                      }`}
+                    >
+                      {playingId === gen.id ? (
+                        <Pause className="h-4 w-4 fill-current" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current ml-0.5" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center p-10 bg-white/40 dark:bg-white/[0.02] border border-dashed border-zinc-200 dark:border-white/10 rounded-2xl text-center">
+              <Sparkles className="h-7 w-7 text-violet-400 mb-3 animate-float" />
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-4 font-medium">
+                No speech generations yet. Launch the Text-to-Speech Studio to synthesize your first track.
+              </p>
+              <Link href="/text-to-speech">
+                <Button
+                  size="sm"
+                  className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white font-bold h-9 px-4 rounded-xl active:scale-95 transition-all"
+                >
+                  Generate First Audio
+                </Button>
+              </Link>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
     </>
   );
 }

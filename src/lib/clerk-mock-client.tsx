@@ -72,18 +72,3 @@ export function SignUp() {
     </div>
   );
 }
-
-export function OrganizationList() {
-  return (
-    <div className="p-8 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 rounded-xl shadow-lg max-w-sm w-full text-center space-y-4">
-      <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Organization List (Mock Mode)</h2>
-      <p className="text-zinc-500 text-sm">Organizations are bypassed in local development mode.</p>
-      <Link
-        href="/"
-        className="inline-block w-full py-2.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white font-semibold rounded-lg hover:from-violet-500 hover:to-fuchsia-500 transition-all text-sm"
-      >
-        Go to Dashboard
-      </Link>
-    </div>
-  );
-}

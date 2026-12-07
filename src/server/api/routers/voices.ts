@@ -2,24 +2,55 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../../trpc";
 import { deleteFromR2, getPresignedUploadUrl } from "@/lib/r2";
+import fs from "fs";
+import path from "path";
+
+// 20 built-in system voices auto-seeded if the database starts empty.
+const SYSTEM_VOICE_NAMES = [
+  "Adam", "Emily", "Rachel", "Dom", "Bella",
+  "Antoni", "Sarah", "Michael", "Nicole", "George",
+  "Freya", "Marcus", "Sophie", "Daniel", "Clara",
+  "James", "Arthur", "Lily", "Liam", "Grace",
+];
+
+const ALLOWED_EXTENSIONS = new Set(["wav", "mp3", "webm", "ogg", "m4a"]);
+
+function isR2Configured(): boolean {
+  return !!process.env.CLOUDFLARE_R2_BUCKET && !!process.env.CLOUDFLARE_R2_ACCOUNT_ID;
+}
 
 export const voicesRouter = router({
+  // Return all system preset voices plus the signed-in user's cloned voices.
   getVoices: protectedProcedure.query(async ({ ctx }) => {
-    // Return all system voices plus user's cloned voices
-    return ctx.prisma.voice.findMany({
-      where: {
-        OR: [
-          { isSystem: true },
-          { userId: ctx.dbUser.id },
-        ],
-      },
-      orderBy: [
-        { isSystem: "desc" },
-        { createdAt: "desc" },
-      ],
-    });
+    const queryVoices = () =>
+      ctx.prisma.voice.findMany({
+        where: {
+          OR: [{ isSystem: true }, { userId: ctx.dbUser.id }],
+        },
+        orderBy: [{ isSystem: "desc" }, { createdAt: "desc" }],
+      });
+
+    const voices = await queryVoices();
+    const hasSystemVoices = voices.some((v) => v.isSystem);
+
+    if (!hasSystemVoices) {
+      await Promise.all(
+        SYSTEM_VOICE_NAMES.map((name) => {
+          const id = `system-${name.toLowerCase()}`;
+          return ctx.prisma.voice.upsert({
+            where: { id },
+            update: { name, isSystem: true, r2Key: null },
+            create: { id, name, isSystem: true, r2Key: null },
+          });
+        })
+      );
+      return queryVoices();
+    }
+
+    return voices;
   }),
 
+  // Step 1 of cloning: issue a presigned R2 upload URL (or local /api/mock-upload URL).
   getPresignedUploadUrl: protectedProcedure
     .input(
       z.object({
@@ -29,8 +60,7 @@ export const voicesRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { filename, contentType } = input;
-      
-      // Basic validation for audio content type
+
       if (!contentType.startsWith("audio/")) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -38,15 +68,14 @@ export const voicesRouter = router({
         });
       }
 
-      const fileExtension = filename.split(".").pop() || "wav";
+      const rawExt = filename.split(".").pop()?.toLowerCase() || "wav";
+      const fileExtension = ALLOWED_EXTENSIONS.has(rawExt) ? rawExt : "wav";
       const randomId = crypto.randomUUID();
       const r2Key = `voices/${ctx.dbUser.id}/${randomId}.${fileExtension}`;
 
-      const hasR2 = !!process.env.CLOUDFLARE_R2_BUCKET && !!process.env.CLOUDFLARE_R2_ACCOUNT_ID;
-
-      if (!hasR2) {
+      if (!isR2Configured()) {
         return {
-          uploadUrl: `/api/mock-upload?key=${r2Key.replace('.wav', '')}`,
+          uploadUrl: `/api/mock-upload?key=${encodeURIComponent(r2Key)}`,
           r2Key,
         };
       }
@@ -66,6 +95,7 @@ export const voicesRouter = router({
       }
     }),
 
+  // Step 2 of cloning: store the uploaded voice record in PostgreSQL.
   createVoice: protectedProcedure
     .input(
       z.object({
@@ -76,10 +106,8 @@ export const voicesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { name, r2Key } = input;
 
-      // Security verify: ensure the R2 key path matches user's directory
       const expectedPrefix = `voices/${ctx.dbUser.id}/`;
-      const isDemoKey = r2Key.startsWith("demo-voice-key-");
-      if (!r2Key.startsWith(expectedPrefix) && !isDemoKey) {
+      if (!r2Key.startsWith(expectedPrefix)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Unauthorized key access. The key does not belong to your account.",
@@ -87,15 +115,14 @@ export const voicesRouter = router({
       }
 
       try {
-        const voice = await ctx.prisma.voice.create({
+        return await ctx.prisma.voice.create({
           data: {
             userId: ctx.dbUser.id,
-            name,
+            name: name.trim(),
             r2Key,
             isSystem: false,
           },
         });
-        return voice;
       } catch (error) {
         console.error("Error creating voice in DB:", error);
         throw new TRPCError({
@@ -105,6 +132,7 @@ export const voicesRouter = router({
       }
     }),
 
+  // Delete a user-owned cloned voice from storage and PostgreSQL.
   deleteVoice: protectedProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input, ctx }) => {
@@ -129,12 +157,22 @@ export const voicesRouter = router({
       }
 
       try {
-        // Delete from R2
-        if (voice.r2Key && !voice.r2Key.startsWith("demo-voice-key-")) {
-          await deleteFromR2(voice.r2Key);
+        if (voice.r2Key) {
+          if (isR2Configured() && !voice.r2Key.startsWith("demo-voice-key-")) {
+            await deleteFromR2(voice.r2Key);
+          } else {
+            const candidates = [
+              path.join(process.cwd(), "public", "demo-voices", voice.r2Key),
+              path.join(process.cwd(), "public", "demo-voices", `${voice.r2Key.replace(/\.wav$/i, "")}.wav`),
+            ];
+            for (const candidate of candidates) {
+              if (fs.existsSync(candidate)) {
+                fs.unlinkSync(candidate);
+              }
+            }
+          }
         }
-        
-        // Delete from DB
+
         await ctx.prisma.voice.delete({
           where: { id },
         });
