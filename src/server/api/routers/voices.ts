@@ -2,8 +2,8 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../../trpc";
 import { deleteFromR2, getPresignedUploadUrl } from "@/lib/r2";
+import { loadVoiceSample, localVoicePath } from "@/lib/voice-sample";
 import fs from "fs";
-import path from "path";
 
 // 20 built-in system voices auto-seeded if the database starts empty.
 const SYSTEM_VOICE_NAMES = [
@@ -115,6 +115,16 @@ export const voicesRouter = router({
       }
 
       try {
+        // Make sure the uploaded recording is real, audible speech before saving it.
+        await loadVoiceSample(r2Key);
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: error instanceof Error ? error.message : "Could not read the voice recording.",
+        });
+      }
+
+      try {
         return await ctx.prisma.voice.create({
           data: {
             userId: ctx.dbUser.id,
@@ -158,18 +168,10 @@ export const voicesRouter = router({
 
       try {
         if (voice.r2Key) {
-          if (isR2Configured() && !voice.r2Key.startsWith("demo-voice-key-")) {
+          if (isR2Configured()) {
             await deleteFromR2(voice.r2Key);
-          } else {
-            const candidates = [
-              path.join(process.cwd(), "public", "demo-voices", voice.r2Key),
-              path.join(process.cwd(), "public", "demo-voices", `${voice.r2Key.replace(/\.wav$/i, "")}.wav`),
-            ];
-            for (const candidate of candidates) {
-              if (fs.existsSync(candidate)) {
-                fs.unlinkSync(candidate);
-              }
-            }
+          } else if (fs.existsSync(localVoicePath(voice.r2Key))) {
+            fs.unlinkSync(localVoicePath(voice.r2Key));
           }
         }
 

@@ -7,6 +7,8 @@ const isDummyClerk =
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.includes("dummy");
 
 const nextConfig: NextConfig = {
+  // Keep ffmpeg-static as a real node_module so its bundled ffmpeg binary path resolves correctly.
+  serverExternalPackages: ["ffmpeg-static"],
   webpack: (config) => {
     if (isDummyClerk) {
       config.resolve.alias["@clerk/nextjs/server"] = path.resolve(__dirname, "./src/lib/clerk-mock-server.ts");

@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../../trpc";
-import { generateSpeechFromModal } from "@/lib/modal";
-import { uploadToR2, deleteFromR2, getPresignedDownloadUrl } from "@/lib/r2";
+import { cloneVoiceSpeech } from "@/lib/modal";
+import { uploadToR2, deleteFromR2 } from "@/lib/r2";
 import { generateSpeechLocal } from "@/lib/tts-local";
-import { applyEmotionToneDspToWav } from "@/lib/wav-dsp";
+import { applyVoiceEffects, mp3DurationSeconds, resolveStyle, shapeTextForEmotion } from "@/lib/audio-effects";
+import { loadVoiceSample } from "@/lib/voice-sample";
 import fs from "fs";
 import path from "path";
 
@@ -12,21 +13,26 @@ function isR2Configured(): boolean {
   return !!process.env.CLOUDFLARE_R2_BUCKET && !!process.env.CLOUDFLARE_R2_ACCOUNT_ID;
 }
 
-// Loads a locally stored custom voice sample as Base64 so the remote Modal GPU can clone it.
-function loadLocalVoiceSampleBase64(r2Key: string): string | undefined {
-  const candidates = [
-    path.join(process.cwd(), "public", "demo-voices", r2Key),
-    path.join(process.cwd(), "public", "demo-voices", `${r2Key}.wav`),
-    path.join(process.cwd(), "public", "demo-voices", `${r2Key.replace(/\.wav$/i, "")}.wav`),
-    path.join(process.cwd(), "public", r2Key),
-  ];
+/**
+ * Translates text with Google Translate. Also returns a Latin-script romanization
+ * (e.g. Hindi -> "namaste") because the cloning model reads Latin letters best.
+ */
+async function translate(text: string, lang: string): Promise<{ text: string; romanized?: string }> {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${lang}&dt=t&dt=rm&q=${encodeURIComponent(text)}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Translation failed (${response.status})`);
 
-  for (const filePath of candidates) {
-    if (fs.existsSync(filePath)) {
-      return fs.readFileSync(filePath).toString("base64");
-    }
-  }
-  return undefined;
+  const data = (await response.json()) as unknown[][];
+  const rows = Array.isArray(data?.[0]) ? (data[0] as unknown[][]) : [];
+  const translated = rows
+    .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
+    .join("")
+    .trim();
+  // The romanization row looks like [null, null, "romanized target", ...]
+  const romanRow = rows.find((row) => Array.isArray(row) && row[0] == null && typeof row[2] === "string");
+  const romanized = romanRow ? String(romanRow[2]).trim() : undefined;
+
+  return { text: translated || text, romanized: romanized || undefined };
 }
 
 export const ttsRouter = router({
@@ -81,120 +87,60 @@ export const ttsRouter = router({
         });
       }
 
-      // 3. Translate input text when a non-English target language is chosen
       const lang = targetLang || "en";
-      let translatedText = text;
-      if (lang !== "en") {
-        try {
-          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${lang}&dt=t&q=${encodeURIComponent(text)}`;
-          const response = await fetch(url);
-          if (response.ok) {
-            const data = (await response.json()) as unknown[][];
-            if (data && Array.isArray(data[0])) {
-              const joined = data[0]
-                .map((item) => (Array.isArray(item) && typeof item[0] === "string" ? item[0] : ""))
-                .join("")
-                .trim();
-              if (joined) translatedText = joined;
-            }
-          }
-        } catch (error) {
-          console.error("Translation helper failed in generateSpeech:", error);
-        }
-      }
-
-      // 4. Resolve voice sample source (R2 presigned URL or local Base64) for custom cloned voices
-      const hasModal = !!process.env.MODAL_GENERATION_URL;
-      const hasR2 = isR2Configured();
-      const isEnglish = lang === "en" || lang.startsWith("en-");
-      const isCustomClonedVoice = !voice.isSystem && !!voice.r2Key;
-
-      let voiceSampleUrl: string | undefined;
-      let voiceSampleBase64: string | undefined;
-
-      if (voice.r2Key) {
-        if (hasR2 && !voice.r2Key.startsWith("demo-voice-key-")) {
-          voiceSampleUrl = await getPresignedDownloadUrl(voice.r2Key);
-        } else {
-          try {
-            voiceSampleBase64 = loadLocalVoiceSampleBase64(voice.r2Key);
-          } catch (e) {
-            console.error("Failed to load local voice file to Base64:", e);
-          }
-        }
-      }
+      const selectedTone = tone || "podcast";
+      const selectedEmotion = emotion || "cheerful";
+      const isClonedVoice = !voice.isSystem;
 
       try {
-        const generationId = crypto.randomUUID();
-        let finalR2Key = `demo-generations/${generationId}.mp3`;
-        let audioUrl = `/api/audio/${finalR2Key}`;
-        let duration = 5.0;
-        let usedModal = false;
-
-        // Use Modal GPU zero-shot cloning for custom cloned voices in English,
-        // then shape the returned WAV with emotion, tone, and exaggeration DSP.
-        if (hasModal && isEnglish && isCustomClonedVoice && (voiceSampleUrl || voiceSampleBase64)) {
-          try {
-            const rawWav = await generateSpeechFromModal(
-              translatedText,
-              voiceSampleUrl,
-              voiceSampleBase64,
-              exaggeration,
-              emotion,
-              tone,
-              voice.name
-            );
-            const audioBuffer = applyEmotionToneDspToWav(
-              rawWav,
-              emotion || "cheerful",
-              tone || "podcast",
-              exaggeration
-            );
-
-            finalR2Key = `generations/${user.id}/${generationId}.wav`;
-            if (hasR2) {
-              audioUrl = await uploadToR2(finalR2Key, audioBuffer, "audio/wav");
-            } else {
-              const dir = path.join(process.cwd(), "public", "generations", user.id);
-              if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
-              }
-              fs.writeFileSync(path.join(dir, `${generationId}.wav`), audioBuffer);
-              audioUrl = `/api/audio/${finalR2Key}`;
-            }
-
-            duration = Math.max(1.0, Math.round((audioBuffer.length / 48000) * 10) / 10);
-            usedModal = true;
-          } catch (modalError) {
-            console.warn("Modal GPU generation failed, falling back to local neural TTS:", modalError);
-          }
+        // 3. Translate when a non-English language is chosen
+        let spokenText = text;
+        let cloneText = text;
+        if (lang !== "en") {
+          const result = await translate(text, lang);
+          spokenText = result.text;
+          cloneText = result.romanized ?? result.text;
         }
 
-        // System library voices (20 distinct neural personas) and multilingual speech
-        if (!usedModal) {
-          const localTtsResult = await generateSpeechLocal(
-            translatedText,
-            voice.name,
-            exaggeration,
-            tone || "podcast",
-            lang,
-            emotion || "cheerful"
+        // 4. Synthesize the audio (always returns an MP3 with emotion + tone effects)
+        let audioBuffer: Buffer;
+        if (isClonedVoice) {
+          // CLONED VOICE: Chatterbox speaks in the user's own recorded voice.
+          // No computer-voice fallback - if cloning fails, the user gets a clear error.
+          if (!voice.r2Key) throw new Error("This cloned voice has no recording attached. Please re-create it.");
+          const sample = await loadVoiceSample(voice.r2Key);
+          const style = resolveStyle(selectedEmotion, selectedTone, exaggeration);
+          const clips = await cloneVoiceSpeech(
+            shapeTextForEmotion(cloneText, selectedEmotion, exaggeration),
+            sample.toString("base64"),
+            style.chatterboxExaggeration
           );
-
-          const ext = localTtsResult.format === "wav" ? "wav" : "mp3";
-          finalR2Key = `demo-generations/${generationId}.${ext}`;
-          const dir = path.join(process.cwd(), "public", "demo-generations");
-          if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-          }
-          fs.writeFileSync(path.join(dir, `${generationId}.${ext}`), localTtsResult.buffer);
-
-          audioUrl = `/api/audio/${finalR2Key}`;
-          const wordCount = translatedText.split(/\s+/).filter(Boolean).length;
-          duration = Math.max(1.5, Math.round((wordCount / 2.5) * 10) / 10);
+          audioBuffer = await applyVoiceEffects(clips, {
+            emotion: selectedEmotion,
+            tone: selectedTone,
+            exaggeration,
+            shiftPitchAndTempo: true,
+          });
+        } else {
+          // LIBRARY VOICE: one of the 20 built-in neural speakers.
+          audioBuffer = await generateSpeechLocal(spokenText, voice.name, exaggeration, selectedTone, lang, selectedEmotion);
         }
 
-        // 5. Save database record and increment usage count
+        // 5. Store the MP3 (Cloudflare R2 if configured, otherwise public/generations/)
+        const generationId = crypto.randomUUID();
+        const finalR2Key = `generations/${user.id}/${generationId}.mp3`;
+        let audioUrl = `/api/audio/${finalR2Key}`;
+        if (isR2Configured()) {
+          audioUrl = await uploadToR2(finalR2Key, audioBuffer, "audio/mpeg");
+        } else {
+          const filePath = path.join(process.cwd(), "public", finalR2Key);
+          fs.mkdirSync(path.dirname(filePath), { recursive: true });
+          fs.writeFileSync(filePath, audioBuffer);
+        }
+        const duration = mp3DurationSeconds(audioBuffer);
+        const translatedText = spokenText;
+
+        // 6. Save database record and increment usage count
         const generation = await ctx.prisma.generation.create({
           data: {
             id: generationId,
@@ -204,8 +150,8 @@ export const ttsRouter = router({
             r2Key: finalR2Key,
             duration,
             targetLang: lang,
-            tone: tone || "podcast",
-            emotion: emotion || "cheerful",
+            tone: selectedTone,
+            emotion: selectedEmotion,
           },
         });
 

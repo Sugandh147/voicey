@@ -51,14 +51,6 @@ export async function getPresignedUploadUrl(key: string, contentType: string) {
   return getSignedUrl(r2Client, command, { expiresIn: 600 });
 }
 
-export async function getPresignedDownloadUrl(key: string) {
-  const command = new GetObjectCommand({
-    Bucket: bucketName,
-    Key: key,
-  });
-  return getSignedUrl(r2Client, command, { expiresIn: 600 });
-}
-
 export async function getR2FileBuffer(key: string): Promise<Buffer> {
   const command = new GetObjectCommand({
     Bucket: bucketName,

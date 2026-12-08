@@ -403,7 +403,9 @@ function TextToSpeechContent() {
                       <span className="w-0.5 bg-cyan-200 rounded-full h-full origin-bottom animate-wave-2" />
                       <span className="w-0.5 bg-white rounded-full h-full origin-bottom animate-wave-3" />
                     </div>
-                    Synthesizing Neural Speech...
+                    {selectedVoice && !selectedVoice.isSystem
+                      ? "Cloning your voice on GPU (first run ~1 min)..."
+                      : "Synthesizing Neural Speech..."}
                   </>
                 ) : (
                   <>

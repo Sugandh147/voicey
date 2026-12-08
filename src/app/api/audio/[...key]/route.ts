@@ -41,11 +41,12 @@ async function regenerateMissingGenerationAudio(generationId: string, targetPath
       where: { id: generationId },
       include: { voice: true },
     });
-    if (!gen) return false;
+    // Only library voices can be re-synthesized; cloned audio must never be replaced by a computer voice.
+    if (!gen || !gen.voice?.isSystem) return false;
 
-    const result = await generateSpeechLocal(
+    const buffer = await generateSpeechLocal(
       gen.text,
-      gen.voice?.name || "Grace",
+      gen.voice.name,
       0.5,
       gen.tone || "podcast",
       gen.targetLang || "en",
@@ -53,7 +54,7 @@ async function regenerateMissingGenerationAudio(generationId: string, targetPath
     );
 
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, result.buffer);
+    fs.writeFileSync(targetPath, buffer);
     return true;
   } catch (err) {
     console.error("Failed to dynamically regenerate missing audio file:", err);
